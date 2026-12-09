@@ -102,3 +102,42 @@ test('evaluate: ok -> ok sends nothing', () => {
   const ev = evaluate(rule(), { value: 3.1, views: 214 }, stored('ok'), AT);
   assert.equal(ev.notify, null);
 });
+
+test('evaluate: firing -> insufficient holds the firing state and firingSince', () => {
+  // Traffic dips below minViews while the alert is active: the stored state must
+  // stay `firing` (with its firingSince) so the alert is neither lost nor resent.
+  const prev = stored('firing', EARLIER);
+  const ev = evaluate(rule({ minViews: 100 }), { value: 8.3, views: 42 }, prev, AT);
+  assert.equal(ev.state, 'insufficient');
+  assert.equal(ev.notify, null);
+  assert.equal(ev.stored.state, 'firing');
+  assert.equal(ev.stored.firingSince, EARLIER);
+});
+
+test('evaluate: firing -> insufficient -> ok still emits resolved', () => {
+  const prev = stored('firing', EARLIER);
+  const held = evaluate(rule({ minViews: 100 }), { value: 8.3, views: 42 }, prev, EARLIER);
+  assert.equal(held.notify, null);
+  // The held `firing` state now drives the next evaluation back to ok.
+  const ev = evaluate(rule(), { value: 3.1, views: 214 }, held.stored, AT);
+  assert.equal(ev.state, 'ok');
+  assert.equal(ev.notify, 'resolved');
+  assert.equal(ev.stored.firingSince, null);
+});
+
+test('evaluate: firing -> insufficient -> firing does not re-send a duplicate', () => {
+  const prev = stored('firing', EARLIER);
+  const held = evaluate(rule({ minViews: 100 }), { value: 8.3, views: 42 }, prev, EARLIER);
+  const ev = evaluate(rule(), { value: 9.1, views: 214 }, held.stored, AT);
+  assert.equal(ev.state, 'firing');
+  assert.equal(ev.notify, null);
+  assert.equal(ev.stored.firingSince, EARLIER);
+});
+
+test('evaluate: first-ever insufficient (no prior) persists insufficient', () => {
+  const ev = evaluate(rule({ minViews: 100 }), { value: 8.3, views: 42 }, undefined, AT);
+  assert.equal(ev.state, 'insufficient');
+  assert.equal(ev.notify, null);
+  assert.equal(ev.stored.state, 'insufficient');
+  assert.equal(ev.stored.firingSince, null);
+});

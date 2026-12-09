@@ -56,6 +56,27 @@ export function evaluate(
     notify = 'resolved';
   }
 
+  // `insufficient` means "not enough data to decide this window", not "all
+  // clear". It must not overwrite an active alert: carry the previous state (and
+  // firingSince) forward unchanged so that
+  //   firing -> insufficient -> ok    still emits `resolved`, and
+  //   firing -> insufficient -> firing does not re-send a duplicate `firing`.
+  // On the very first run there is no prior state to hold, so we fall through and
+  // persist `insufficient` as-is.
+  if (state === 'insufficient' && prev) {
+    return {
+      state,
+      notify: null,
+      stored: {
+        state: prev.state,
+        value: m.value,
+        views: m.views,
+        checkedAt,
+        firingSince: prev.firingSince,
+      },
+    };
+  }
+
   let firingSince: string | null = null;
   if (state === 'firing') {
     firingSince = prevState === 'firing' ? prev?.firingSince ?? checkedAt : checkedAt;
