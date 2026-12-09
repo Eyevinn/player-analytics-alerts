@@ -1,5 +1,7 @@
 // Webhook delivery. One POST per state change.
 
+import { requestTimeout } from './http.js';
+
 export class WebhookError extends Error {
   readonly status: number | undefined;
   constructor(message: string, status?: number) {
@@ -16,6 +18,7 @@ export async function postWebhook(url: string, body: unknown): Promise<void> {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
+      signal: requestTimeout(),
     });
   } catch {
     throw new WebhookError('webhook request failed');

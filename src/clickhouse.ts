@@ -1,6 +1,7 @@
 // ClickHouse HTTP client. Read-only by construction: every request carries
 // `readonly=1`, so the server rejects any statement that would write.
 
+import { requestTimeout } from './http.js';
 import type { Rule } from './types.js';
 
 export interface ClickHouseConfig {
@@ -54,6 +55,7 @@ export async function runRule(
         'Content-Type': 'text/plain; charset=utf-8',
       },
       body: sql,
+      signal: requestTimeout(),
     });
   } catch {
     // Network-level failure. Deliberately swallow the underlying message, which

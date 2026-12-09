@@ -9,6 +9,8 @@
 // isolated here and marked as the one assumption to confirm against the live
 // service; if it is wrong, writes fail and the checker uses the stateless path.
 
+import { requestTimeout } from './http.js';
+
 export interface ParamStoreConfig {
   baseUrl: string;
   apiKey: string;
@@ -27,7 +29,10 @@ function authHeaders(cfg: ParamStoreConfig): Record<string, string> {
 
 /** Returns the stored string value, or null if the key does not exist. Throws on transport/auth errors. */
 export async function getParameter(cfg: ParamStoreConfig, key: string): Promise<string | null> {
-  const res = await fetch(endpoint(cfg, key), { headers: authHeaders(cfg) });
+  const res = await fetch(endpoint(cfg, key), {
+    headers: authHeaders(cfg),
+    signal: requestTimeout(),
+  });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`param store GET HTTP ${res.status}`);
   const body = (await res.json()) as { value?: unknown };
@@ -44,6 +49,7 @@ export async function setParameter(
     method: 'PUT',
     headers: authHeaders(cfg),
     body: JSON.stringify({ value, secret: false }),
+    signal: requestTimeout(),
   });
   if (!res.ok) throw new Error(`param store PUT HTTP ${res.status}`);
 }
