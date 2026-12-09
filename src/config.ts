@@ -4,6 +4,7 @@
 // vars. See the README for the full env/parameter contract.
 
 import type { ClickHouseConfig } from './clickhouse.js';
+import { warn } from './log.js';
 import type { ParamStoreConfig } from './paramStore.js';
 import type { Direction, Rule } from './types.js';
 
@@ -28,6 +29,28 @@ function required(env: NodeJS.ProcessEnv, key: string): string {
   return v;
 }
 
+/**
+ * Require an http(s) URL. A non-URL or an unsupported scheme is a hard error; a
+ * plain-http endpoint is allowed but warned about, since ClickHouse credentials
+ * travel in request headers and `http://` sends them in clear text.
+ */
+function requiredHttpUrl(env: NodeJS.ProcessEnv, key: string): string {
+  const raw = required(env, key);
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error(`${key} is not a valid URL`);
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error(`${key} must be an http(s) URL`);
+  }
+  if (url.protocol === 'http:') {
+    warn(`${key} uses http://; credentials are sent in clear text — prefer https://`);
+  }
+  return raw;
+}
+
 const DIRECTIONS: readonly Direction[] = ['above', 'below'];
 
 function parseRules(raw: string): Rule[] {
@@ -40,7 +63,15 @@ function parseRules(raw: string): Rule[] {
   if (!Array.isArray(parsed)) {
     throw new Error('OA_ALERT_RULES must be a JSON array');
   }
-  return parsed.map((r, i) => validateRule(r, i));
+  const rules = parsed.map((r, i) => validateRule(r, i));
+  const seen = new Set<string>();
+  for (const rule of rules) {
+    if (seen.has(rule.id)) {
+      throw new Error(`OA_ALERT_RULES contains a duplicate rule id "${rule.id}"`);
+    }
+    seen.add(rule.id);
+  }
+  return rules;
 }
 
 function validateRule(r: unknown, index: number): Rule {
@@ -55,10 +86,20 @@ function validateRule(r: unknown, index: number): Rule {
     return o[k] as string;
   };
   const num = (k: string): number => {
-    if (typeof o[k] !== 'number' || Number.isNaN(o[k])) {
-      throw new Error(`rule[${index}].${k} must be a number`);
+    if (typeof o[k] !== 'number' || !Number.isFinite(o[k])) {
+      throw new Error(`rule[${index}].${k} must be a finite number`);
     }
     return o[k] as number;
+  };
+  const positiveNum = (k: string): number => {
+    const n = num(k);
+    if (n <= 0) throw new Error(`rule[${index}].${k} must be greater than 0`);
+    return n;
+  };
+  const nonNegativeNum = (k: string): number => {
+    const n = num(k);
+    if (n < 0) throw new Error(`rule[${index}].${k} must be 0 or greater`);
+    return n;
   };
   const direction = str('direction') as Direction;
   if (!DIRECTIONS.includes(direction)) {
@@ -71,9 +112,9 @@ function validateRule(r: unknown, index: number): Rule {
     direction,
     threshold: num('threshold'),
     unit: typeof o.unit === 'string' ? (o.unit as string) : '',
-    windowMinutes: num('windowMinutes'),
-    checkMinutes: num('checkMinutes'),
-    minViews: num('minViews'),
+    windowMinutes: positiveNum('windowMinutes'),
+    checkMinutes: positiveNum('checkMinutes'),
+    minViews: nonNegativeNum('minViews'),
     sql: str('sql'),
     valueColumn: str('valueColumn'),
     viewsColumn: str('viewsColumn'),
@@ -86,7 +127,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const webhookUrl = required(env, 'OA_WEBHOOK_URL');
 
   const clickhouse: ClickHouseConfig = {
-    url: required(env, 'OA_CLICKHOUSE_URL'),
+    url: requiredHttpUrl(env, 'OA_CLICKHOUSE_URL'),
     user: env.OA_CLICKHOUSE_USER?.trim() || DEFAULT_CLICKHOUSE_USER,
     password: required(env, 'OA_CLICKHOUSE_PASSWORD'),
   };

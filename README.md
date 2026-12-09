@@ -37,7 +37,9 @@ On each run the checker:
 5. Persists `{state, value, views, checkedAt, firingSince}` per rule back to the param store entry
    `<pipeline>_alertstate`, which the dashboard reads to show each rule's last check.
 6. Evaluates every rule even if one fails, logs a failing rule's id and HTTP status (never the
-   password), and always exits `0`.
+   password). The job exits `0` for success or partial success (so one bad rule never fails the
+   whole job), and exits non-zero only when the whole run is broken: a config/startup error, or a
+   run in which **every** rule failed (a systemic ClickHouse/webhook outage worth surfacing).
 
 ## Environment / parameter contract
 
@@ -49,7 +51,7 @@ injects these as environment variables. Required unless noted.
 | `OA_PIPELINE` | yes | Pipeline name. Used for the ClickHouse/param-store key prefixes. |
 | `OA_ALERT_RULES` | yes | JSON array of rules (see below). Max 10 rules; the site enforces the cap. |
 | `OA_WEBHOOK_URL` | yes | Webhook URL the customer chose (a secret). Logged by host only. |
-| `OA_CLICKHOUSE_URL` | yes | ClickHouse HTTP endpoint, e.g. `https://<pipeline>.clickhouse.osaas.io`. |
+| `OA_CLICKHOUSE_URL` | yes | ClickHouse HTTP endpoint, e.g. `https://<pipeline>.clickhouse.osaas.io`. Must be an `http(s)` URL; `http://` is allowed but warned about, since it sends the credentials in clear text. |
 | `OA_CLICKHOUSE_USER` | no | ClickHouse user. Default `analytics`. |
 | `OA_CLICKHOUSE_PASSWORD` | yes | From the param-store key `<pipeline>_clickhousepassword` (secret). |
 | `OA_DASHBOARD_URL` | no | Dashboard link in the message. Default `https://analytics.apps.osaas.io/#dashboard`. |
@@ -83,18 +85,31 @@ Each entry in `OA_ALERT_RULES`:
 The six v1 metrics (playback failure rate, rebuffering % of views, startup time p50, startup time
 p95, views in progress, exits before start) are set by the site; this repo does not define them.
 
+Rules are validated on load: `id`/`metric`/`label`/`sql`/`valueColumn`/`viewsColumn` must be
+non-empty strings, `direction` must be `above`/`below`, every numeric field must be finite,
+`windowMinutes` and `checkMinutes` must be greater than `0`, `minViews` must be `0` or greater, and
+rule ids must be unique. Any violation fails the whole run (non-zero exit) rather than silently
+skipping a rule.
+
 ## State persistence and the stateless fallback
 
 **Preferred (stateful):** with `OA_PARAMSTORE_URL` + `OA_PARAMSTORE_API_KEY`, state is read from and
 written to the param-store entry `<pipeline>_alertstate` (non-secret) via the `app-config-svc` HTTP
 API (`GET`/`PUT /api/v1/config/<key>`, bearer auth). This is the one external API shape assumed by
-this repo; it is isolated in `src/paramStore.ts`. If the write fails (e.g. the runner token is
-read-only) the checker logs it and falls back for the **next** run.
+this repo; it is isolated in `src/paramStore.ts`.
 
-**Fallback (stateless):** if the store credentials are absent, the checker derives each rule's
-previous state by re-querying the window one check earlier in the **same** run. For this to detect a
-change, the rule's `sql` must use the token `{{OFFSET_MINUTES}}` wherever it offsets "now" — the
-current window substitutes `0`, the previous window substitutes `checkMinutes`. For example:
+At the start of each stateful run the checker reads the stored state **and** writes it straight
+back as a write-probe. If either the read or the probe-write fails — the classic case is a
+**read-only runner token** — the checker does **not** silently keep running stateful (which would
+make the next run read empty state as a "first run" and re-post every still-firing alert on every
+schedule). Instead it downgrades to the stateless replay below **for that run**, so no alert is
+duplicated.
+
+**Fallback (stateless):** if the store credentials are absent — or the store could not be read or
+written this run (see above) — the checker derives each rule's previous state by re-querying the
+window one check earlier in the **same** run. For this to detect a change, the rule's `sql` must use
+the token `{{OFFSET_MINUTES}}` wherever it offsets "now" — the current window substitutes `0`, the
+previous window substitutes `checkMinutes`. For example:
 
 ```sql
 ... WHERE timestamp >= now() - INTERVAL {{OFFSET_MINUTES}} + windowMinutes MINUTE
@@ -103,6 +118,11 @@ current window substitutes `0`, the previous window substitutes `checkMinutes`. 
 
 Without the token both queries cover the same window and no change is ever detected (so nothing is
 posted — safe, but changes are missed). Prefer the stateful mode.
+
+> **Note (stateless mode):** the stateless replay keeps no state between runs, so if a webhook POST
+> fails for a state change it has computed, that notification is simply lost — there is no persisted
+> transition to retry on the next run, and the failure is only visible in the logs. This is another
+> reason to prefer the stateful mode, where a failed delivery is retried as long as the state differs.
 
 ## Webhook payload (v1)
 
