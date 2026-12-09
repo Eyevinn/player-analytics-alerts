@@ -41,6 +41,12 @@ test('loadConfig: valid env yields a config with no param store by default', () 
   assert.equal(cfg.rules.length, 1);
   assert.equal(cfg.paramStore, null);
   assert.equal(cfg.clickhouse.user, 'analytics');
+  assert.equal(cfg.textOnly, false);
+});
+
+test('loadConfig: OA_WEBHOOK_TEXT_ONLY toggles the text-only body', () => {
+  assert.equal(loadConfig(env([rule()], { OA_WEBHOOK_TEXT_ONLY: 'true' })).textOnly, true);
+  assert.equal(loadConfig(env([rule()], { OA_WEBHOOK_TEXT_ONLY: '0' })).textOnly, false);
 });
 
 test('loadConfig: both param-store vars present enables stateful mode', () => {

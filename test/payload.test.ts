@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { buildBody, isSlackWebhook, renderForTarget } from '../src/payload.js';
+import { buildBody, isTextOnlyWebhook, renderForTarget } from '../src/payload.js';
 import type { Rule } from '../src/types.js';
 
 const CTX = {
@@ -73,19 +73,24 @@ test('a unit-less rule omits the unit spacing', () => {
   assert.ok(body.text.includes('is 0 (below 1) over the last 15 min, 0 views.'));
 });
 
-test('isSlackWebhook detects Slack incoming webhook hosts', () => {
-  assert.equal(isSlackWebhook('https://hooks.slack.com/services/T000/B000/XXXX'), true);
-  assert.equal(isSlackWebhook('https://example.com/webhook'), false);
-  assert.equal(isSlackWebhook('not a url'), false);
+test('isTextOnlyWebhook reads the truthy env flag', () => {
+  assert.equal(isTextOnlyWebhook('1'), true);
+  assert.equal(isTextOnlyWebhook('true'), true);
+  assert.equal(isTextOnlyWebhook('YES'), true);
+  assert.equal(isTextOnlyWebhook(' on '), true);
+  assert.equal(isTextOnlyWebhook('0'), false);
+  assert.equal(isTextOnlyWebhook('false'), false);
+  assert.equal(isTextOnlyWebhook(''), false);
+  assert.equal(isTextOnlyWebhook(undefined), false);
 });
 
-test('renderForTarget drops oa_alert for Slack, keeps it for others', () => {
+test('renderForTarget drops oa_alert in text-only mode, keeps it otherwise', () => {
   const body = buildBody(failureRule, 'firing', 8.3, 214, CTX);
 
-  const slack = renderForTarget(body, 'https://hooks.slack.com/services/T000/B000/XXXX');
-  assert.deepEqual(Object.keys(slack), ['text']);
+  const textOnly = renderForTarget(body, true);
+  assert.deepEqual(Object.keys(textOnly), ['text']);
 
-  const other = renderForTarget(body, 'https://requestcatcher.example/abc');
-  assert.ok('oa_alert' in other);
-  assert.equal((other as typeof body).oa_alert.status, 'firing');
+  const full = renderForTarget(body, false);
+  assert.ok('oa_alert' in full);
+  assert.equal((full as typeof body).oa_alert.status, 'firing');
 });

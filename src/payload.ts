@@ -35,8 +35,9 @@ function withUnit(n: number, unit: string): string {
 }
 
 /**
- * Build the full webhook body. `text` is Slack-incoming-webhook compatible; the
- * structured `oa_alert` object carries machine-readable fields for other receivers.
+ * Build the full webhook body. `text` is a plain human-readable summary compatible
+ * with text-only incoming webhooks; the structured `oa_alert` object carries
+ * machine-readable fields for other receivers.
  */
 export function buildBody(
   rule: Rule,
@@ -75,19 +76,24 @@ export function buildBody(
   };
 }
 
-/** True for Slack incoming webhooks, which may reject the extra `oa_alert` key. */
-export function isSlackWebhook(url: string): boolean {
-  try {
-    return new URL(url).host === 'hooks.slack.com';
-  } catch {
-    return false;
-  }
+/**
+ * Interpret the `OA_WEBHOOK_TEXT_ONLY` flag. Truthy values ("1", "true", "yes",
+ * "on", case-insensitive) opt into the text-only body for receivers that reject
+ * the extra `oa_alert` key; anything else (including unset) keeps the full body.
+ */
+export function isTextOnlyWebhook(flag: string | undefined): boolean {
+  if (!flag) return false;
+  const v = flag.trim().toLowerCase();
+  return v === '1' || v === 'true' || v === 'yes' || v === 'on';
 }
 
 /**
- * Pick what actually goes on the wire for a given webhook URL. Slack incoming
- * webhooks get `text` only; every other receiver gets the full structured body.
+ * Pick what actually goes on the wire. In text-only mode the receiver gets `text`
+ * only; otherwise every receiver gets the full structured body.
  */
-export function renderForTarget(body: WebhookBody, url: string): { text: string } | WebhookBody {
-  return isSlackWebhook(url) ? { text: body.text } : body;
+export function renderForTarget(
+  body: WebhookBody,
+  textOnly: boolean,
+): { text: string } | WebhookBody {
+  return textOnly ? { text: body.text } : body;
 }

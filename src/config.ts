@@ -5,6 +5,7 @@
 
 import type { ClickHouseConfig } from './clickhouse.js';
 import { warn } from './log.js';
+import { isTextOnlyWebhook } from './payload.js';
 import type { ParamStoreConfig } from './paramStore.js';
 import type { Direction, Rule } from './types.js';
 
@@ -14,6 +15,8 @@ export interface Config {
   webhookUrl: string;
   clickhouse: ClickHouseConfig;
   dashboardUrl: string;
+  /** True => post `text` only; false => post the full `{ text, oa_alert }` body. */
+  textOnly: boolean;
   /** Present => persist state to the param store; absent => stateless fallback. */
   paramStore: ParamStoreConfig | null;
 }
@@ -125,6 +128,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const pipeline = required(env, 'OA_PIPELINE');
   const rules = parseRules(required(env, 'OA_ALERT_RULES'));
   const webhookUrl = required(env, 'OA_WEBHOOK_URL');
+  const textOnly = isTextOnlyWebhook(env.OA_WEBHOOK_TEXT_ONLY);
 
   const clickhouse: ClickHouseConfig = {
     url: requiredHttpUrl(env, 'OA_CLICKHOUSE_URL'),
@@ -139,5 +143,5 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const paramStore: ParamStoreConfig | null =
     storeUrl && storeKey ? { baseUrl: storeUrl, apiKey: storeKey } : null;
 
-  return { pipeline, rules, webhookUrl, clickhouse, dashboardUrl, paramStore };
+  return { pipeline, rules, webhookUrl, clickhouse, dashboardUrl, textOnly, paramStore };
 }

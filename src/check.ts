@@ -27,9 +27,11 @@ export interface RunSummary {
 
 /**
  * Read prior state from the store. Returns the parsed state on success (an empty
- * object when the key is simply absent or malformed — a genuine "first run"), or
- * `null` when the store itself could not be read (transport/auth error). A `null`
- * means we cannot trust prior state and must not treat it as a first run.
+ * object when the key is simply absent — a genuine "first run"), or `null` when the
+ * store could not be read (transport/auth error) or holds a value we cannot trust
+ * (malformed JSON, non-object). A `null` means we cannot trust prior state and must
+ * not treat it as a first run — the caller downgrades to the stateless replay so a
+ * still-firing rule is not re-posted as a fresh `firing`.
  */
 async function loadPriorState(
   store: ParamStoreConfig,
@@ -44,10 +46,12 @@ async function loadPriorState(
   if (!raw) return {};
   try {
     const parsed = JSON.parse(raw) as unknown;
-    return parsed && typeof parsed === 'object' ? (parsed as StateStore) : {};
+    if (parsed && typeof parsed === 'object') return parsed as StateStore;
+    warn('stored alert state is not an object; cannot trust it, using the stateless replay this run');
+    return null;
   } catch {
-    warn('stored alert state is malformed; evaluating as if first run');
-    return {};
+    warn('stored alert state is malformed; cannot trust it, using the stateless replay this run');
+    return null;
   }
 }
 
@@ -149,7 +153,7 @@ export async function run(cfg: Config): Promise<RunSummary> {
           current.views,
           { pipeline: cfg.pipeline, dashboardUrl: cfg.dashboardUrl, checkedAt },
         );
-        await postWebhook(cfg.webhookUrl, renderForTarget(body, cfg.webhookUrl));
+        await postWebhook(cfg.webhookUrl, renderForTarget(body, cfg.textOnly));
         posted += 1;
         info(`rule ${rule.id}: ${ev.notify} -> posted to ${hostOf(cfg.webhookUrl)}`);
       } else {

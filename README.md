@@ -51,6 +51,7 @@ injects these as environment variables. Required unless noted.
 | `OA_PIPELINE` | yes | Pipeline name. Used for the ClickHouse/param-store key prefixes. |
 | `OA_ALERT_RULES` | yes | JSON array of rules (see below). Max 10 rules; the site enforces the cap. |
 | `OA_WEBHOOK_URL` | yes | Webhook URL the customer chose (a secret). Logged by host only. |
+| `OA_WEBHOOK_TEXT_ONLY` | no | Truthy (`1`/`true`/`yes`/`on`) => post `text` only, for receivers that reject the extra `oa_alert` key. Unset/falsey => post the full `{ text, oa_alert }` body. |
 | `OA_CLICKHOUSE_URL` | yes | ClickHouse HTTP endpoint, e.g. `https://<pipeline>.clickhouse.osaas.io`. Must be an `http(s)` URL; `http://` is allowed but warned about, since it sends the credentials in clear text. |
 | `OA_CLICKHOUSE_USER` | no | ClickHouse user. Default `analytics`. |
 | `OA_CLICKHOUSE_PASSWORD` | yes | From the param-store key `<pipeline>_clickhousepassword` (secret). |
@@ -126,7 +127,8 @@ posted — safe, but changes are missed). Prefer the stateful mode.
 
 ## Webhook payload (v1)
 
-Slack-incoming-webhook compatible `text`, plus a structured `oa_alert` object for other receivers:
+A plain-text `text` summary compatible with text-only incoming webhooks, plus a structured
+`oa_alert` object for other receivers:
 
 ```json
 {"text": "🔴 Open Analytics alert: Playback failure rate is 8.3 % (above 5 %) over the last 15 min, 214 views. Pipeline: mypipeline. Dashboard: https://analytics.apps.osaas.io/#dashboard",
@@ -137,10 +139,10 @@ Slack-incoming-webhook compatible `text`, plus a structured `oa_alert` object fo
 
 When a rule clears, `status` is `resolved` and the text reads `🟢 … is back to 3.1 % …`.
 
-For webhook URLs on `hooks.slack.com` the checker sends `text` only (Slack incoming webhooks may
-reject the extra `oa_alert` key); every other receiver gets the full body. This host-based choice is
-implemented in `src/payload.ts`; it has not been exercised against a live Slack endpoint from this
-repo.
+Set `OA_WEBHOOK_TEXT_ONLY` to a truthy value (`1`, `true`, `yes`, `on`) to send `text` only, for
+receivers that reject the extra `oa_alert` key (some text-only incoming webhooks do). When the flag
+is unset or falsey the checker sends the full `{ text, oa_alert }` body. This choice is implemented
+in `src/payload.ts`.
 
 ## Develop and run locally
 

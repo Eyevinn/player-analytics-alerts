@@ -28,6 +28,7 @@ function config(overrides: Partial<Config> = {}): Config {
     webhookUrl: 'https://hook.example/abc',
     clickhouse: { url: 'https://ch.example/', user: 'analytics', password: 'p' },
     dashboardUrl: 'https://dash.example/#dashboard',
+    textOnly: false,
     paramStore: { baseUrl: 'https://store.example', apiKey: 'k' },
     ...overrides,
   };
